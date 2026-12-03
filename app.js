@@ -691,3 +691,16 @@ async function pushPatientToCloud(localId, patientData) {
         console.error('Error al subir paciente a Supabase:', error.message);
     }
 }
+
+if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.register('./sw.js').then(reg => {
+        reg.update();
+    });
+
+    let refreshing = false;
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+        if (refreshing) return;
+        refreshing = true;
+        window.location.reload();
+    });
+}
