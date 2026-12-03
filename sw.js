@@ -1,4 +1,4 @@
-const CACHE_NAME = 'neonatologia-v4';
+const CACHE_NAME = 'neonatologia-v5';
 const ASSETS = [
     './',
     './index.html',

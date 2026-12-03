@@ -486,4 +486,170 @@ document.addEventListener('DOMContentLoaded', () => {
     updateProMenuState();
 });
 
+// Configuración de Supabase y Stripe
+const SUPABASE_URL = 'https://vqqubilxkudqydhcfply.supabase.co';
+const SUPABASE_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InZxcXViaWx4a3VkcXlkaGNmcGx5Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTYyMjA4MDcsImV4cCI6MjExMTc5NjgwN30.Zql-9JhT_lPDq29zTCY9CbDzcwmEdLvRWFxaAlUut9k';
+const STRIPE_PAYMENT_LINK = 'https://buy.stripe.com/test_dRmcN50wJ4h53SMaK55kk00';
 
+const supabaseClient = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+
+let currentUser = null;
+let isProSubscriber = false;
+
+// Al cargar la app, verificar sesión y suscripción
+document.addEventListener('DOMContentLoaded', async () => {
+    await checkUserSession();
+});
+
+async function checkUserSession() {
+    const { data: { session } } = await supabaseClient.auth.getSession();
+    currentUser = session ? session.user : null;
+
+    if (currentUser) {
+        // Consultar si tiene suscripción activa en la tabla subscriptions
+        const { data: sub } = await supabaseClient
+            .from('subscriptions')
+            .select('status, current_period_end')
+            .eq('user_id', currentUser.id)
+            .maybeSingle();
+
+        const isValidDate = !sub?.current_period_end || new Date(sub.current_period_end) > new Date();
+        isProSubscriber = sub && (sub.status === 'active' || sub.status === 'trialing') && isValidDate;
+    } else {
+        isProSubscriber = false;
+    }
+
+    updateAuthUI();
+    updateProMenuState();
+
+    // Si es suscriptor PRO, descargar y sincronizar sus pacientes desde la nube
+    if (isProSubscriber) {
+        await syncCloudToLocal();
+    }
+}
+
+function hasActiveSubscription() {
+    return isProSubscriber;
+}
+
+function updateAuthUI() {
+    const loggedOutView = document.getElementById('authLoggedOutView');
+    const loggedInView = document.getElementById('authLoggedInView');
+    const menuAuthText = document.getElementById('menuAuthText');
+
+    if (currentUser) {
+        loggedOutView.style.display = 'none';
+        loggedInView.style.display = 'flex';
+        document.getElementById('userEmailDisplay').textContent = currentUser.email;
+        document.getElementById('subscriptionStatusDisplay').textContent = isProSubscriber ? 'PRO Activo ✅' : 'Gratuito (Sin sincronización)';
+        document.getElementById('subscribeBtn').style.display = isProSubscriber ? 'none' : 'flex';
+        if (menuAuthText) menuAuthText.textContent = isProSubscriber ? 'Mi Cuenta PRO' : 'Mi Cuenta (Actualizar)';
+    } else {
+        loggedOutView.style.display = 'flex';
+        loggedInView.style.display = 'none';
+        if (menuAuthText) menuAuthText.textContent = 'Iniciar Sesión / Plan PRO';
+    }
+}
+
+// Registro, Login y Logout
+async function handleSignUp() {
+    const email = document.getElementById('authEmail').value.trim();
+    const password = document.getElementById('authPassword').value;
+    if (!email || password.length < 6) return alert('Ingresa un correo válido y contraseña de al menos 6 caracteres.');
+
+    const { error } = await supabaseClient.auth.signUp({ email, password });
+    if (error) return alert('Error al registrarse: ' + error.message);
+
+    alert('Registro exitoso. Revisa tu correo para confirmar o inicia sesión.');
+    await checkUserSession();
+}
+
+async function handleLogin() {
+    const email = document.getElementById('authEmail').value.trim();
+    const password = document.getElementById('authPassword').value;
+
+    const { error } = await supabaseClient.auth.signInWithPassword({ email, password });
+    if (error) return alert('Error al iniciar sesión: ' + error.message);
+
+    await checkUserSession();
+    closeAuthModal();
+}
+
+async function handleLogout() {
+    await supabaseClient.auth.signOut();
+    currentUser = null;
+    isProSubscriber = false;
+    updateAuthUI();
+    updateProMenuState();
+    closeAuthModal();
+}
+
+// Redirigir a Stripe pasando el ID del usuario para vincular el pago automáticamente
+function redirectToStripeCheckout() {
+    if (!currentUser) return alert('Primero inicia sesión o regístrate.');
+    const checkoutUrl = `${STRIPE_PAYMENT_LINK}?client_reference_id=${currentUser.id}&prefilled_email=${encodeURIComponent(currentUser.email)}`;
+    window.location.href = checkoutUrl;
+}
+
+function openAuthModal() { document.getElementById('authModal').style.display = 'flex'; }
+function closeAuthModal() { document.getElementById('authModal').style.display = 'none'; }
+
+// --- SINCRONIZACIÓN HÍBRIDA (LOCAL + NUBE) ---
+
+async function syncCloudToLocal() {
+    if (!currentUser || !isProSubscriber) return;
+
+    const { data: cloudPatients, error } = await supabaseClient
+        .from('patients')
+        .select('*')
+        .eq('user_id', currentUser.id);
+
+    if (error || !cloudPatients) return;
+
+    const db = getDatabase();
+    cloudPatients.forEach(cp => {
+        db[cp.local_id] = {
+            cama: cp.cama,
+            nombre: cp.nombre,
+            fechaNacimiento: cp.fecha_nacimiento,
+            fechaActual: cp.fecha_actual,
+            diasVida: cp.dias_vida,
+            edadGestacional: cp.edad_gestacional,
+            dx: cp.dx,
+            antecedentes: cp.antecedentes,
+            actual: cp.actual,
+            laboratorios: cp.laboratorios,
+            cultivos: cp.cultivos,
+            indicas: cp.indicas,
+            pendientes: cp.pendientes,
+            ultimaModificacion: cp.ultima_modificacion
+        };
+    });
+
+    saveDatabase(db);
+    loadPatientList();
+}
+
+async function pushPatientToCloud(localId, patientData) {
+    if (!currentUser || !isProSubscriber) return;
+
+    await supabaseClient.from('patients').upsert({
+        user_id: currentUser.id,
+        local_id: localId,
+        cama: patientData.cama,
+        nombre: patientData.nombre,
+        fecha_nacimiento: patientData.fechaNacimiento,
+        fecha_actual: patientData.fechaActual,
+        dias_vida: patientData.diasVida,
+        edad_gestacional: patientData.edadGestacional,
+        dx: patientData.dx,
+        antecedentes: patientData.antecedentes,
+        actual: patientData.actual,
+        laboratorios: patientData.laboratorios,
+        cultivos: patientData.cultivos,
+        indicas: patientData.indicas,
+        pendientes: patientData.pendientes,
+        ultima_modificacion: patientData.ultimaModificacion,
+        updated_at: new Date().toISOString()
+    }, { onConflict: 'user_id,local_id' });
+}

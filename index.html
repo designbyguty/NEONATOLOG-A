@@ -6,6 +6,7 @@
     <title>Nota Clínica - Neonatología</title>
     <link rel="stylesheet" href="style.css">
     <link rel="manifest" href="manifest.json">
+    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 </head>
 <body>
 
@@ -58,6 +59,11 @@
                     </button>
                     
                     <div class="menu-divider"></div>
+<button type="button" onclick="openAuthModal(); closeMoreMenu();" class="menu-item-btn">
+    <span>👤</span>
+    <span id="menuAuthText">Iniciar Sesión / Plan PRO</span>
+</button>
+<div class="menu-divider"></div>
 
 <button type="button" id="menuExportBtn" onclick="openExportModal(); closeMoreMenu();" class="menu-item-btn" data-pro-feature="true">
     <span>📤</span>
@@ -208,6 +214,40 @@
         <div class="modal-footer">
             <button type="button" onclick="closeExportModal()">Cancelar</button>
             <button type="button" onclick="confirmExportSelectedPatients()">Descargar JSON</button>
+        </div>
+    </div>
+</div>
+
+<div id="authModal" class="modal-backdrop" style="display: none;">
+    <div class="modal-card">
+        <div class="modal-header">
+            <h3 id="authModalTitle">Cuenta y Sincronización PRO</h3>
+            <button type="button" onclick="closeAuthModal()" aria-label="Cerrar">✕</button>
+        </div>
+
+        <!-- Vista cuando NO ha iniciado sesión -->
+        <div id="authLoggedOutView" style="margin-top: 12px; display: flex; flex-direction: column; gap: 10px;">
+            <input type="email" id="authEmail" placeholder="Correo electrónico" class="form-input">
+            <input type="password" id="authPassword" placeholder="Contraseña (mín. 6 caracteres)" class="form-input">
+            <div style="display: flex; gap: 8px; margin-top: 4px;">
+                <button type="button" onclick="handleLogin()" class="btn-pill btn-blue" style="flex: 1; justify-content: center;">Iniciar Sesión</button>
+                <button type="button" onclick="handleSignUp()" class="btn-pill btn-green" style="flex: 1; justify-content: center;">Registrarse</button>
+            </div>
+        </div>
+
+        <!-- Vista cuando SÍ ha iniciado sesión -->
+        <div id="authLoggedInView" style="display: none; margin-top: 12px; flex-direction: column; gap: 12px;">
+            <p style="margin: 0; font-size: 0.9rem;">Usuario: <strong id="userEmailDisplay"></strong></p>
+            <p style="margin: 0; font-size: 0.9rem;">Estado del plan: <strong id="subscriptionStatusDisplay">Gratuito (Solo local)</strong></p>
+            
+            <!-- Botón de pago (Se oculta si ya es PRO) -->
+            <button type="button" id="subscribeBtn" onclick="redirectToStripeCheckout()" class="btn-pill btn-green" style="justify-content: center; width: 100%;">
+                ⭐ Activar Plan PRO (Sincronización + Respaldos)
+            </button>
+
+            <button type="button" onclick="handleLogout()" class="btn-pill btn-red" style="justify-content: center; width: 100%;">
+                Cerrar Sesión
+            </button>
         </div>
     </div>
 </div>
