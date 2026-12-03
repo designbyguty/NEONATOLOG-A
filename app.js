@@ -72,20 +72,27 @@ function getFormData() {
     };
 }
 
-function savePatient() {
+async function savePatient() {
     const db = getDatabase();
     if (!currentPatientId) {
         currentPatientId = 'pac_' + Date.now();
     }
-    db[currentPatientId] = getFormData();
+    const patientData = getFormData();
+    db[currentPatientId] = patientData;
     saveDatabase(db);
     loadPatientList();
     document.getElementById('patientSelector').value = currentPatientId;
-    alert('Datos del paciente guardados correctamente en el dispositivo.');
+
+    if (currentUser && isProSubscriber) {
+        await pushPatientToCloud(currentPatientId, patientData);
+        alert('Datos del paciente guardados y sincronizados en la nube ✅');
+    } else {
+        alert('Datos del paciente guardados localmente en este dispositivo.');
+    }
 }
 
 // Guardar una copia (útil para evoluciones diarias manteniendo el historial)
-function duplicatePatient() {
+async function duplicatePatient() {
     const db = getDatabase();
     const newId = 'pac_' + Date.now();
     const data = getFormData();
@@ -96,7 +103,13 @@ function duplicatePatient() {
     currentPatientId = newId;
     loadPatientList();
     document.getElementById('patientSelector').value = currentPatientId;
-    alert('Se ha creado una copia independiente de esta hoja.');
+
+    if (currentUser && isProSubscriber) {
+        await pushPatientToCloud(newId, data);
+        alert('Copia creada y sincronizada en la nube ✅');
+    } else {
+        alert('Se ha creado una copia independiente en este dispositivo.');
+    }
 }
 
 function createNewPatient() {
@@ -146,12 +159,22 @@ function loadPatient(id) {
     document.getElementById('pendientes').value = p.pendientes || '';
 }
 
-function deletePatient() {
+async function deletePatient() {
     if (!currentPatientId) return;
     if (confirm('¿Seguro que deseas eliminar la hoja de este paciente?')) {
+        const idToDelete = currentPatientId;
         const db = getDatabase();
-        delete db[currentPatientId];
+        delete db[idToDelete];
         saveDatabase(db);
+
+        if (currentUser && isProSubscriber) {
+            await supabaseClient
+                .from('patients')
+                .delete()
+                .eq('user_id', currentUser.id)
+                .eq('local_id', idToDelete);
+        }
+
         createNewPatient();
         loadPatientList();
     }
@@ -296,18 +319,6 @@ document.addEventListener('click', (event) => {
     }
 });
 
-// Estado de suscripción (cámbialo a true para probar funciones PRO o conéctalo a tu usuario/BD)
-const SUBSCRIPTION_STORAGE_KEY = 'neonatologia_has_subscription';
-
-function hasActiveSubscription() {
-    // A futuro: lee esto desde el perfil del usuario en tu base de datos (ej. userProfile.subscription_status === 'active')
-    return localStorage.getItem(SUBSCRIPTION_STORAGE_KEY) === 'true';
-}
-
-function setSubscriptionStatus(isActive) {
-    localStorage.setItem(SUBSCRIPTION_STORAGE_KEY, isActive ? 'true' : 'false');
-    updateProMenuState();
-}
 
 function notifySubscriptionRequired() {
     alert('Esta función está disponible únicamente con suscripción activa.');
@@ -438,7 +449,7 @@ function importPatientsJSON(event) {
     if (!file) return;
 
     const reader = new FileReader();
-    reader.onload = function (e) {
+    reader.onload = async function (e) {
         try {
             const parsed = JSON.parse(e.target.result);
             // Acepta tanto el formato { patients: { ... } } como un diccionario directo { pac_...: { ... } }
@@ -579,6 +590,12 @@ async function handleLogout() {
     await supabaseClient.auth.signOut();
     currentUser = null;
     isProSubscriber = false;
+    
+    // Limpiar la vista y los datos locales de la sesión anterior para no mezclar cuentas
+    localStorage.removeItem(STORAGE_KEY);
+    createNewPatient();
+    loadPatientList();
+
     updateAuthUI();
     updateProMenuState();
     closeAuthModal();
@@ -604,10 +621,17 @@ async function syncCloudToLocal() {
         .select('*')
         .eq('user_id', currentUser.id);
 
-    if (error || !cloudPatients) return;
+    if (error) {
+        console.error('Error al descargar pacientes de Supabase:', error.message);
+        return;
+    }
 
     const db = getDatabase();
-    cloudPatients.forEach(cp => {
+    const cloudIds = new Set();
+
+    // 1. Descargar lo que está en la nube hacia este dispositivo
+    (cloudPatients || []).forEach(cp => {
+        cloudIds.add(cp.local_id);
         db[cp.local_id] = {
             cama: cp.cama,
             nombre: cp.nombre,
@@ -626,14 +650,24 @@ async function syncCloudToLocal() {
         };
     });
 
+    // 2. Si tenías pacientes creados localmente antes de iniciar sesión, subirlos a la nube
+    for (const localId of Object.keys(db)) {
+        if (!cloudIds.has(localId)) {
+            await pushPatientToCloud(localId, db[localId]);
+        }
+    }
+
     saveDatabase(db);
     loadPatientList();
+    if (currentPatientId && db[currentPatientId]) {
+        document.getElementById('patientSelector').value = currentPatientId;
+    }
 }
 
 async function pushPatientToCloud(localId, patientData) {
     if (!currentUser || !isProSubscriber) return;
 
-    await supabaseClient.from('patients').upsert({
+    const { error } = await supabaseClient.from('patients').upsert({
         user_id: currentUser.id,
         local_id: localId,
         cama: patientData.cama,
@@ -652,4 +686,8 @@ async function pushPatientToCloud(localId, patientData) {
         ultima_modificacion: patientData.ultimaModificacion,
         updated_at: new Date().toISOString()
     }, { onConflict: 'user_id,local_id' });
+
+    if (error) {
+        console.error('Error al subir paciente a Supabase:', error.message);
+    }
 }
