@@ -295,3 +295,193 @@ document.addEventListener('click', (event) => {
         closeMoreMenu();
     }
 });
+
+// Estado de suscripción (cámbialo a true para probar funciones PRO o conéctalo a tu usuario/BD)
+const SUBSCRIPTION_STORAGE_KEY = 'neonatologia_has_subscription';
+
+function hasActiveSubscription() {
+    // A futuro: lee esto desde el perfil del usuario en tu base de datos (ej. userProfile.subscription_status === 'active')
+    return localStorage.getItem(SUBSCRIPTION_STORAGE_KEY) === 'true';
+}
+
+function setSubscriptionStatus(isActive) {
+    localStorage.setItem(SUBSCRIPTION_STORAGE_KEY, isActive ? 'true' : 'false');
+    updateProMenuState();
+}
+
+function notifySubscriptionRequired() {
+    alert('Esta función está disponible únicamente con suscripción activa.');
+}
+
+// Actualiza el aspecto visual del menú ☰ según la suscripción
+function updateProMenuState() {
+    const active = hasActiveSubscription();
+    const proItems = document.querySelectorAll('#moreMenuDropdown [data-pro-feature="true"]');
+
+    proItems.forEach((el) => {
+        el.classList.toggle('is-locked', !active);
+        el.setAttribute('aria-disabled', active ? 'false' : 'true');
+    });
+}
+
+// Intercepta el input de archivo si no hay suscripción
+function handleImportClick(event) {
+    closeMoreMenu();
+    if (!hasActiveSubscription()) {
+        event.preventDefault();
+        notifySubscriptionRequired();
+    }
+}
+
+// Abre el modal con checkboxes de todos los pacientes guardados
+function openExportModal() {
+    if (!hasActiveSubscription()) {
+        notifySubscriptionRequired();
+        return;
+    }
+
+    const db = getDatabase();
+    const ids = Object.keys(db);
+    const listContainer = document.getElementById('exportPatientList');
+
+    if (ids.length === 0) {
+        alert('No hay pacientes guardados para exportar.');
+        return;
+    }
+
+    listContainer.innerHTML = '';
+
+    ids.forEach((id) => {
+        const p = db[id];
+        const row = document.createElement('label');
+        row.className = 'export-patient-item';
+
+        const checkbox = document.createElement('input');
+        checkbox.type = 'checkbox';
+        checkbox.className = 'export-patient-checkbox';
+        checkbox.value = id;
+        checkbox.checked = true; // Marcados por defecto; el usuario puede desmarcar
+
+        const info = document.createElement('span');
+        info.textContent = `Cama: ${p.cama || 'S/N'} — ${p.nombre || 'Sin Nombre'} (${p.fechaActual || 'Sin fecha'})`;
+
+        row.appendChild(checkbox);
+        row.appendChild(info);
+        listContainer.appendChild(row);
+    });
+
+    document.getElementById('exportModal').style.display = 'flex';
+}
+
+function closeExportModal() {
+    const modal = document.getElementById('exportModal');
+    if (modal) modal.style.display = 'none';
+}
+
+function toggleAllExportSelection(checked) {
+    document.querySelectorAll('.export-patient-checkbox').forEach((cb) => {
+        cb.checked = checked;
+    });
+}
+
+function confirmExportSelectedPatients() {
+    if (!hasActiveSubscription()) {
+        notifySubscriptionRequired();
+        return;
+    }
+
+    const selectedIds = Array.from(document.querySelectorAll('.export-patient-checkbox:checked'))
+        .map((cb) => cb.value);
+
+    if (selectedIds.length === 0) {
+        alert('Selecciona al menos un paciente para exportar.');
+        return;
+    }
+
+    const db = getDatabase();
+    const selectedData = {};
+
+    selectedIds.forEach((id) => {
+        if (db[id]) {
+            selectedData[id] = db[id];
+        }
+    });
+
+    const payload = {
+        app: 'neonatologia_clinica',
+        version: 1,
+        exportedAt: new Date().toISOString(),
+        patients: selectedData
+    };
+
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const fecha = new Date().toISOString().split('T')[0];
+
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `pacientes_neonatologia_${fecha}.json`;
+    link.click();
+
+    URL.revokeObjectURL(url);
+    closeExportModal();
+}
+
+function importPatientsJSON(event) {
+    if (!hasActiveSubscription()) {
+        notifySubscriptionRequired();
+        event.target.value = '';
+        return;
+    }
+
+    const file = event.target.files[0];
+    if (!file) return;
+
+    const reader = new FileReader();
+    reader.onload = function (e) {
+        try {
+            const parsed = JSON.parse(e.target.result);
+            // Acepta tanto el formato { patients: { ... } } como un diccionario directo { pac_...: { ... } }
+            const incomingPatients = parsed && parsed.patients && typeof parsed.patients === 'object'
+                ? parsed.patients
+                : parsed;
+
+            if (!incomingPatients || typeof incomingPatients !== 'object' || Array.isArray(incomingPatients)) {
+                alert('El archivo JSON no tiene un formato válido de pacientes.');
+                return;
+            }
+
+            const db = getDatabase();
+            let importedCount = 0;
+
+            Object.keys(incomingPatients).forEach((id, index) => {
+                const patient = incomingPatients[id];
+                if (patient && typeof patient === 'object') {
+                    const targetId = db[id] ? `${id}_imp_${Date.now()}_${index}` : id;
+                    db[targetId] = patient;
+                    importedCount++;
+                }
+            });
+
+            if (importedCount === 0) {
+                alert('No se encontraron registros de pacientes en el archivo.');
+                return;
+            }
+
+            saveDatabase(db);
+            loadPatientList();
+            alert(`Se importaron ${importedCount} registro(s) correctamente.`);
+        } catch (err) {
+            alert('Error al leer el archivo JSON. Verifica que no esté dañado.');
+        } finally {
+            event.target.value = '';
+        }
+    };
+
+    reader.readAsText(file);
+}
+
+// Asegúrate de llamar a updateProMenuState() dentro de tu DOMContentLoaded inicial
+document.addEventListener('DOMContentLoaded', () => {
+    updateProMenuState();
+});

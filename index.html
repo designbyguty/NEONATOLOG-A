@@ -56,6 +56,21 @@
                         <span>📄</span>
                         <span>Exportar PDF</span>
                     </button>
+                    
+                    <div class="menu-divider"></div>
+
+<button type="button" id="menuExportBtn" onclick="openExportModal(); closeMoreMenu();" class="menu-item-btn" data-pro-feature="true">
+    <span>📤</span>
+    <span>Exportar Pacientes</span>
+    <span class="pro-badge">PRO</span>
+</button>
+
+<label for="importJsonInput" id="menuImportLabel" onclick="handleImportClick(event)" class="menu-item-btn menu-upload-label" data-pro-feature="true">
+    <span>📥</span>
+    <span>Importar Respaldo</span>
+    <span class="pro-badge">PRO</span>
+</label>
+<input type="file" id="importJsonInput" accept=".json,application/json" onchange="importPatientsJSON(event)" hidden>
 
                     <div class="menu-divider"></div>
 
@@ -175,5 +190,27 @@
             navigator.serviceWorker.register('./sw.js');
         }
     </script>
+
+        <div id="exportModal" class="modal-backdrop" style="display: none;">
+    <div class="modal-card">
+        <div class="modal-header">
+            <h3>Seleccionar pacientes a exportar</h3>
+            <button type="button" onclick="closeExportModal()" aria-label="Cerrar">✕</button>
+        </div>
+
+        <div class="modal-actions-top">
+            <button type="button" onclick="toggleAllExportSelection(true)">Seleccionar todos</button>
+            <button type="button" onclick="toggleAllExportSelection(false)">Limpiar</button>
+        </div>
+
+        <div id="exportPatientList" class="export-patient-list"></div>
+
+        <div class="modal-footer">
+            <button type="button" onclick="closeExportModal()">Cancelar</button>
+            <button type="button" onclick="confirmExportSelectedPatients()">Descargar JSON</button>
+        </div>
+    </div>
+</div>
+
 </body>
 </html>
