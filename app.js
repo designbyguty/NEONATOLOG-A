@@ -486,4 +486,4 @@ document.addEventListener('DOMContentLoaded', () => {
     updateProMenuState();
 });
 
-setSubscriptionStatus(true)
+
