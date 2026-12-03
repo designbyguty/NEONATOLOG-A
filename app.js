@@ -485,3 +485,5 @@ function importPatientsJSON(event) {
 document.addEventListener('DOMContentLoaded', () => {
     updateProMenuState();
 });
+
+setSubscriptionStatus(true)
